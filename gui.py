@@ -16,9 +16,10 @@ def passwordInput():
 #login screen
 class LoginScreen(QWidget):
     #init login screen
-    def __init__(self, auth):
+    def __init__(self, auth, mediator):
         super().__init__()
         self.auth = auth
+        self.mediator = mediator
         self.setupGUI()
 
     #setup login gui
@@ -44,11 +45,19 @@ class LoginScreen(QWidget):
         self.password.returnPressed.connect(self.login)
         layout.addWidget(login)
 
-        #create navigation buttons
-        for text in ("Register", "Forgot Password"):
-            button = QPushButton(text)
-            button.setEnabled(False)
-            layout.addWidget(button)
+        #create register button
+        register = QPushButton("Register")
+        register.clicked.connect(
+            lambda: self.mediator.notify(self, "register")
+        )
+        layout.addWidget(register)
+
+        #create recovery button
+        recovery = QPushButton("Forgot Password")
+        recovery.clicked.connect(
+            lambda: self.mediator.notify(self, "recovery")
+        )
+        layout.addWidget(recovery)
 
     #login user
     def login(self):
@@ -65,13 +74,17 @@ class LoginScreen(QWidget):
         self.password.clear()
         QMessageBox.information(self, "Login", "Login successful.")
 
+        #notify mediator
+        self.mediator.notify(self, "login")
+
 
 #registration screen
 class RegistrationScreen(QWidget):
     #init registration screen
-    def __init__(self, auth):
+    def __init__(self, auth, mediator):
         super().__init__()
         self.auth = auth
+        self.mediator = mediator
         self.setupGUI()
 
     #setup registration gui
@@ -122,6 +135,13 @@ class RegistrationScreen(QWidget):
         register.clicked.connect(self.register)
         layout.addWidget(register)
 
+        #create back button
+        back = QPushButton("Back to Login")
+        back.clicked.connect(
+            lambda: self.mediator.notify(self, "back")
+        )
+        layout.addWidget(back)
+
     #register user
     def register(self):
         #check passwords match
@@ -155,13 +175,17 @@ class RegistrationScreen(QWidget):
         for field in [self.email, self.password, self.confirm] + self.questions + self.answers:
             field.clear()
 
+        #notify mediator
+        self.mediator.notify(self, "registered")
+
 
 #password recovery screen
 class RecoveryScreen(QWidget):
     #init recovery screen
-    def __init__(self, auth):
+    def __init__(self, auth, mediator):
         super().__init__()
         self.auth = auth
+        self.mediator = mediator
         self.setupGUI()
 
     #setup recovery gui
@@ -214,6 +238,13 @@ class RecoveryScreen(QWidget):
         self.resetButton = QPushButton("Reset Password")
         self.resetButton.clicked.connect(self.resetPassword)
         layout.addWidget(self.resetButton)
+
+        #create back button
+        back = QPushButton("Back to Login")
+        back.clicked.connect(
+            lambda: self.mediator.notify(self, "back")
+        )
+        layout.addWidget(back)
 
         self.email.textChanged.connect(self.clearQuestions)
 
@@ -293,12 +324,16 @@ class RecoveryScreen(QWidget):
 
         self.clearQuestions()
 
+        #notify mediator
+        self.mediator.notify(self, "reset")
+
 
 #main dashboard screen
 class DashboardScreen(QWidget):
     #init dashboard
-    def __init__(self):
+    def __init__(self, mediator):
         super().__init__()
+        self.mediator = mediator
         self.setupGUI()
 
     #setup dashboard gui
@@ -312,7 +347,20 @@ class DashboardScreen(QWidget):
         header = QHBoxLayout()
         header.addWidget(QLabel("DriveShare Dashboard"))
         header.addStretch()
-        header.addWidget(QLabel("Balance: --"))
+
+        #create user and balance labels
+        self.userLabel = QLabel("User: --")
+        self.balanceLabel = QLabel("Balance: --")
+
+        header.addWidget(self.userLabel)
+        header.addWidget(self.balanceLabel)
+
+        #create logout button
+        logout = QPushButton("Logout")
+        logout.clicked.connect(
+            lambda: self.mediator.notify(self, "logout")
+        )
+        header.addWidget(logout)
 
         layout.addLayout(header)
 
@@ -353,6 +401,11 @@ class DashboardScreen(QWidget):
         )
 
         layout.addWidget(tabs)
+
+    #set user info
+    def setUser(self, email, balance):
+        self.userLabel.setText(f"User: {email}")
+        self.balanceLabel.setText(f"Balance: ${balance / 100:.2f}")
 
     #create table
     def makeTable(self, columns):

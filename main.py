@@ -1,45 +1,23 @@
-import argparse
 import sys
 
 from PyQt5.QtWidgets import QApplication
 from authentication import AuthenticationService
 from database import Database
-from gui import LoginScreen, RegistrationScreen, RecoveryScreen, DashboardScreen
+from mediator import UIMediator
 
 
 #main program
 def main():
-    #get screen argument
-    parser = argparse.ArgumentParser(description="DriveShare Phase 1")
+    #init app
+    app = QApplication(sys.argv)
 
-    parser.add_argument(
-        "screen",
-        nargs="?",
-        default="login",
-        choices=["login", "register", "recovery", "dashboard"]
-    )
+    #init database and authentication
+    database = Database()
+    auth = AuthenticationService(database)
 
-    args = parser.parse_args()
-
-    #init app, database and authentication
-    app = QApplication([sys.argv[0]])
-    auth = AuthenticationService(Database())
-
-    #select screen
-    if args.screen == "register":
-        window = RegistrationScreen(auth)
-
-    elif args.screen == "recovery":
-        window = RecoveryScreen(auth)
-
-    elif args.screen == "dashboard":
-        window = DashboardScreen()
-
-    else:
-        window = LoginScreen(auth)
-
-    #show window
-    window.show()
+    #init mediator
+    mediator = UIMediator(auth)
+    mediator.start()
 
     return app.exec_()
 

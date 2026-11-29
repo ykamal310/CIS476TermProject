@@ -112,9 +112,22 @@ class CarDirector:
 
 #car listing service
 class CarService:
-    def __init__(self, database):
+    def __init__(self, database, subject=None):
         self.database = database
         self.director = CarDirector()
+        self.subject = subject
+
+    #get watch states
+    def getWatchStates(self, connection, car_id):
+        if self.subject is not None:
+            return self.subject.snapshot(connection, car_id)
+
+        return {}
+
+    #notify watchers
+    def notifyWatchers(self, connection, car_id, previous):
+        if self.subject is not None:
+            self.subject.notify(connection, car_id, previous)
 
     #create car with builder
     def createCar(self, owner_id, model, year, mileage, location, price, start, end, description=""):
@@ -171,6 +184,11 @@ class CarService:
         )
 
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+
+            #get old watch states
+            previous = self.getWatchStates(connection, car_id)
+
             cursor = connection.execute("""
                 UPDATE cars SET model = ?, year = ?, mileage = ?,
                 location = ?, price = ?, description = ?
@@ -180,6 +198,9 @@ class CarService:
 
             if cursor.rowcount == 0:
                 raise ValueError("Car not found.")
+
+            #notify watchers
+            self.notifyWatchers(connection, car_id, previous)
 
     #get availability
     def getAvailability(self, owner_id, car_id):
@@ -197,10 +218,18 @@ class CarService:
         checkDates(start, end)
 
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+
+            #get old watch states
+            previous = self.getWatchStates(connection, car_id)
+
             connection.execute("""
                 INSERT INTO availability (car_id, start_time, end_time)
                 VALUES (?, ?, ?)
             """, (car_id, start, end))
+
+            #notify watchers
+            self.notifyWatchers(connection, car_id, previous)
 
     #remove availability
     def removeAvailability(self, owner_id, car_id, availability_id):
@@ -233,13 +262,20 @@ class CarService:
             if conflict is not None:
                 raise ValueError("Availability is needed for an existing booking.")
 
+            #get old watch states
+            previous = self.getWatchStates(connection, car_id)
+
             connection.execute(
                 "DELETE FROM availability WHERE id = ?",
                 (availability_id,)
             )
 
+            #notify watchers
+            self.notifyWatchers(connection, car_id, previous)
+
     #search cars
-    def searchCars(self, renter_id, location, start, end, max_price=0):
+    def searchCars(self, renter_id, location, start, end,
+                   max_price=0, include_unavailable=False):
         checkDates(start, end)
 
         with self.database.connect() as connection:
@@ -250,7 +286,17 @@ class CarService:
                 ORDER BY price
             """, (renter_id, location.strip(), max_price, max_price)).fetchall()
 
-            return [
-                car for car in cars
-                if isAvailable(connection, car["id"], start, end)
-            ]
+            results = []
+
+            #check each car
+            for car in cars:
+                available = isAvailable(
+                    connection, car["id"], start, end
+                )
+
+                if available or include_unavailable:
+                    result = dict(car)
+                    result["available"] = available
+                    results.append(result)
+
+            return results

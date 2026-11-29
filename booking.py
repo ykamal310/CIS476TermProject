@@ -4,8 +4,21 @@ from listings import checkDates, isAvailable
 
 #booking service
 class BookingService:
-    def __init__(self, database):
+    def __init__(self, database, subject=None):
         self.database = database
+        self.subject = subject
+
+    #get watch states
+    def getWatchStates(self, connection, car_id):
+        if self.subject is not None:
+            return self.subject.snapshot(connection, car_id)
+
+        return {}
+
+    #notify watchers
+    def notifyWatchers(self, connection, car_id, previous):
+        if self.subject is not None:
+            self.subject.notify(connection, car_id, previous)
 
     #add notification
     def notify(self, connection, user_id, message):
@@ -36,6 +49,9 @@ class BookingService:
             if not isAvailable(connection, car_id, start, end):
                 raise ValueError("Car is not available for these dates.")
 
+            #get old watch states
+            previous = self.getWatchStates(connection, car_id)
+
             #calculate total cost
             days = ceil((endDate - startDate).total_seconds() / 86400)
             cost = days * car["price"]
@@ -57,6 +73,9 @@ class BookingService:
                 connection, renter_id,
                 f"Booking request #{booking_id} sent."
             )
+
+            #notify watchers
+            self.notifyWatchers(connection, car_id, previous)
 
             return cost
 
@@ -104,6 +123,11 @@ class BookingService:
             else:
                 raise ValueError("Invalid booking status.")
 
+            #get old watch states
+            previous = self.getWatchStates(
+                connection, booking["car_id"]
+            )
+
             #update booking
             connection.execute(
                 "UPDATE bookings SET status = ? WHERE id = ?",
@@ -115,6 +139,11 @@ class BookingService:
 
             self.notify(connection, booking["owner_id"], message)
             self.notify(connection, booking["renter_id"], message)
+
+            #notify watchers
+            self.notifyWatchers(
+                connection, booking["car_id"], previous
+            )
 
     #get notifications
     def getNotifications(self, user_id):

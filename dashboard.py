@@ -3,12 +3,16 @@ from PyQt5.QtWidgets import (
     QWidget, QLabel, QLineEdit, QPushButton, QFormLayout,
     QVBoxLayout, QHBoxLayout, QMessageBox, QTabWidget,
     QTableWidget, QTableWidgetItem, QDateTimeEdit,
-    QSpinBox, QDoubleSpinBox, QDialog
+    QSpinBox, QDoubleSpinBox, QDialog, QCheckBox, QTextEdit
 )
 
 from gui import DashboardScreen
 from listings import CarService
 from booking import BookingService
+from communication import (
+    CarSubject, WatchService, MessageService, NotificationService
+)
+from payment import RealPaymentService, PaymentProxy
 
 
 DATE_FORMAT = "yyyy-MM-dd HH:mm"
@@ -258,14 +262,118 @@ class AvailabilityDialog(QDialog):
             QMessageBox.warning(self, "Error", str(error))
 
 
+#watch car dialog
+class WatchDialog(QDialog):
+    #init dialog
+    def __init__(self, service, renter_id, car_id, start, end, price, parent=None):
+        super().__init__(parent)
+
+        self.service = service
+        self.renter_id = renter_id
+        self.car_id = car_id
+
+        self.setupGUI()
+
+        self.start.setDateTime(start)
+        self.end.setDateTime(end)
+        self.price.setValue(price)
+
+    #setup watch gui
+    def setupGUI(self):
+        self.setWindowTitle("Watch Car")
+        self.resize(450, 230)
+
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(
+            QLabel("Notify me when the car meets these requirements.")
+        )
+
+        #create date checkbox
+        self.useDates = QCheckBox("Watch Availability")
+        self.useDates.setChecked(True)
+
+        layout.addWidget(self.useDates)
+
+        #create fields
+        form = QFormLayout()
+
+        self.start, self.end = dateFields()
+
+        self.price = QDoubleSpinBox()
+        self.price.setRange(0, 10000)
+        self.price.setPrefix("$")
+        self.price.setSpecialValueText("Any price")
+
+        form.addRow("Desired Start:", self.start)
+        form.addRow("Desired End:", self.end)
+        form.addRow("Maximum Daily Price:", self.price)
+
+        layout.addLayout(form)
+
+        #enable or disable dates
+        self.useDates.toggled.connect(self.start.setEnabled)
+        self.useDates.toggled.connect(self.end.setEnabled)
+
+        #create buttons
+        actionButtons(layout, [
+            ("Save Watch", self.saveWatch),
+            ("Cancel", self.reject)
+        ])
+
+    #save watch
+    def saveWatch(self):
+        start = None
+        end = None
+        max_price = None
+
+        #get dates
+        if self.useDates.isChecked():
+            start = getDate(self.start)
+            end = getDate(self.end)
+
+        #get price
+        if self.price.value() > 0:
+            max_price = round(self.price.value() * 100)
+
+        try:
+            self.service.addWatch(
+                self.renter_id, self.car_id,
+                start, end, max_price
+            )
+
+        except ValueError as error:
+            QMessageBox.warning(self, "Error", str(error))
+            return
+
+        self.accept()
+
+
 #updated dashboard
 class RentalDashboard(DashboardScreen):
     #init dashboard
     def __init__(self, mediator):
         super().__init__(mediator)
 
-        self.carService = CarService(mediator.auth.database)
-        self.bookingService = BookingService(mediator.auth.database)
+        database = mediator.auth.database
+
+        #init observer
+        self.subject = CarSubject()
+
+        #init services
+        self.carService = CarService(database, self.subject)
+        self.bookingService = BookingService(database, self.subject)
+        self.watchService = WatchService(database, self.subject)
+        self.messageService = MessageService(database)
+        self.notificationService = NotificationService(database)
+
+        #init payment proxy
+        self.paymentService = PaymentProxy(
+            RealPaymentService(database),
+            mediator.session
+        )
+
+        self.tabs.currentChanged.connect(self.refreshDashboard)
 
     #get current user id
     def userId(self):
@@ -309,21 +417,11 @@ class RentalDashboard(DashboardScreen):
         self.tabs.addTab(self.searchTab(), "Search Cars")
         self.tabs.addTab(self.ownerTab(), "My Cars")
         self.tabs.addTab(self.bookingsTab(), "Bookings")
-
-        self.tabs.addTab(
-            self.tableTab(
-                ["Car", "Desired Start", "Desired End", "Maximum Price"],
-                ["Remove Watch"]
-            ),
-            "Watchlist"
-        )
-
+        self.tabs.addTab(self.watchlistTab(), "Watchlist")
         self.tabs.addTab(self.messagesTab(), "Messages")
         self.tabs.addTab(self.notificationsTab(), "Notifications")
 
         layout.addWidget(self.tabs)
-
-        self.tabs.currentChanged.connect(self.refreshDashboard)
 
     #set user info
     def setUser(self, email, balance):
@@ -332,6 +430,7 @@ class RentalDashboard(DashboardScreen):
         self.searchTable.setRowCount(0)
         self.searchLocation.clear()
         self.searchPrice.setValue(0)
+        self.includeUnavailable.setChecked(False)
 
         self.searchStart.setDateTime(
             QDateTime.currentDateTime().addDays(1)
@@ -351,7 +450,12 @@ class RentalDashboard(DashboardScreen):
         self.searchTable.setRowCount(0)
         self.ownerTable.setRowCount(0)
         self.bookingTable.setRowCount(0)
+        self.watchTable.setRowCount(0)
+        self.messageTable.setRowCount(0)
         self.notificationTable.setRowCount(0)
+
+        self.recipient.clear()
+        self.message.clear()
 
         self.tabs.setCurrentIndex(0)
 
@@ -360,9 +464,23 @@ class RentalDashboard(DashboardScreen):
         if self.userId() is None:
             return
 
+        self.refreshBalance()
         self.refreshCars()
         self.refreshBookings()
+        self.refreshWatches()
+        self.refreshMessages()
         self.refreshNotifications()
+
+    #refresh user balance
+    def refreshBalance(self):
+        user = self.mediator.auth.database.getUser(
+            self.mediator.session.getEmail()
+        )
+
+        if user is not None:
+            self.balanceLabel.setText(
+                f"Balance: ${user['balance'] / 100:.2f}"
+            )
 
     #create search tab
     def searchTab(self):
@@ -389,6 +507,10 @@ class RentalDashboard(DashboardScreen):
 
         layout.addLayout(form)
 
+        #show unavailable cars
+        self.includeUnavailable = QCheckBox("Include Unavailable Cars")
+        layout.addWidget(self.includeUnavailable)
+
         #create search button
         actionButtons(layout, [
             ("Search", self.searchCars)
@@ -397,7 +519,7 @@ class RentalDashboard(DashboardScreen):
         #create search table
         self.searchTable = self.makeTable([
             "ID", "Model", "Year", "Mileage",
-            "Location", "Price/Day", "Description"
+            "Location", "Price/Day", "Description", "Available"
         ])
 
         self.searchTable.setSelectionMode(QTableWidget.SingleSelection)
@@ -406,7 +528,7 @@ class RentalDashboard(DashboardScreen):
 
         #create book and watch buttons
         actionButtons(layout, [
-            ("Watch Car", None),
+            ("Watch Car", self.watchCar),
             ("Book Car", self.bookCar)
         ])
 
@@ -420,7 +542,8 @@ class RentalDashboard(DashboardScreen):
                 self.searchLocation.text(),
                 getDate(self.searchStart),
                 getDate(self.searchEnd),
-                self.searchPrice.value() * 100
+                self.searchPrice.value() * 100,
+                self.includeUnavailable.isChecked()
             )
 
             fillTable(self.searchTable, [
@@ -428,13 +551,39 @@ class RentalDashboard(DashboardScreen):
                     car["id"], car["model"], car["year"],
                     car["mileage"], car["location"],
                     f"${car['price'] / 100:.2f}",
-                    car["description"]
+                    car["description"],
+                    "Yes" if car["available"] else "No"
                 )
                 for car in cars
             ])
 
         except ValueError as error:
             self.searchTable.setRowCount(0)
+            QMessageBox.warning(self, "Error", str(error))
+
+    #watch selected car
+    def watchCar(self):
+        try:
+            car_id = selectedId(self.searchTable)
+
+            dialog = WatchDialog(
+                self.watchService,
+                self.userId(),
+                car_id,
+                self.searchStart.dateTime(),
+                self.searchEnd.dateTime(),
+                self.searchPrice.value(),
+                self
+            )
+
+            if dialog.exec_() == QDialog.Accepted:
+                self.refreshDashboard()
+
+                QMessageBox.information(
+                    self, "Watchlist", "Car added to watchlist."
+                )
+
+        except ValueError as error:
             QMessageBox.warning(self, "Error", str(error))
 
     #book selected car
@@ -558,7 +707,7 @@ class RentalDashboard(DashboardScreen):
         actionButtons(layout, [
             ("Confirm Booking", lambda: self.changeBooking("confirmed")),
             ("Cancel Booking", lambda: self.changeBooking("cancelled")),
-            ("Make Payment", None)
+            ("Make Payment", self.payBooking)
         ])
 
         return tab
@@ -607,6 +756,202 @@ class RentalDashboard(DashboardScreen):
         except ValueError as error:
             QMessageBox.warning(self, "Error", str(error))
 
+    #pay for booking
+    def payBooking(self):
+        try:
+            booking_id = selectedId(self.bookingTable)
+
+            #get booking
+            bookings = self.bookingService.getBookings(self.userId())
+
+            booking = next(
+                (b for b in bookings if b["id"] == booking_id),
+                None
+            )
+
+            if booking is None:
+                raise ValueError("Booking not found.")
+
+            if booking["renter_id"] != self.userId():
+                raise ValueError("Only the renter can make payment.")
+
+            if booking["status"] != "confirmed":
+                raise ValueError("Booking must be confirmed first.")
+
+            if booking["paid"]:
+                raise ValueError("This booking has already been paid.")
+
+            #confirm payment
+            answer = QMessageBox.question(
+                self, "Confirm Payment",
+                f"Pay ${booking['cost'] / 100:.2f} for this booking?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No
+            )
+
+            if answer != QMessageBox.Yes:
+                return
+
+            #call payment proxy
+            cost = self.paymentService.pay(
+                self.userId(), booking_id
+            )
+
+            QMessageBox.information(
+                self, "Payment",
+                f"Payment of ${cost / 100:.2f} successful."
+            )
+
+            self.refreshDashboard()
+
+        except ValueError as error:
+            QMessageBox.warning(self, "Payment Failed", str(error))
+
+    #create watchlist tab
+    def watchlistTab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        #create watch table
+        self.watchTable = self.makeTable([
+            "ID", "Car", "Location", "Current Price",
+            "Desired Start", "Desired End", "Maximum Price"
+        ])
+
+        self.watchTable.setSelectionMode(QTableWidget.SingleSelection)
+
+        layout.addWidget(self.watchTable)
+
+        #create remove button
+        actionButtons(layout, [
+            ("Remove Watch", self.removeWatch)
+        ])
+
+        return tab
+
+    #refresh watchlist
+    def refreshWatches(self):
+        watches = self.watchService.getWatches(self.userId())
+
+        fillTable(self.watchTable, [
+            (
+                watch["id"],
+                watch["model"],
+                watch["location"],
+                f"${watch['price'] / 100:.2f}",
+                watch["start_time"] or "Any",
+                watch["end_time"] or "Any",
+                f"${watch['max_price'] / 100:.2f}"
+                if watch["max_price"] is not None else "Any"
+            )
+            for watch in watches
+        ])
+
+    #remove watch
+    def removeWatch(self):
+        try:
+            watch_id = selectedId(self.watchTable)
+
+            self.watchService.removeWatch(
+                self.userId(), watch_id
+            )
+
+            self.refreshWatches()
+
+        except ValueError as error:
+            QMessageBox.warning(self, "Error", str(error))
+
+    #create messages tab
+    def messagesTab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        #create messages table
+        self.messageTable = self.makeTable([
+            "ID", "Sender", "Recipient", "Message", "Date"
+        ])
+
+        self.messageTable.setSelectionMode(QTableWidget.SingleSelection)
+
+        layout.addWidget(self.messageTable)
+
+        #create read button
+        actionButtons(layout, [
+            ("Read Selected Message", self.readMessage)
+        ])
+
+        #create message fields
+        form = QFormLayout()
+
+        self.recipient = QLineEdit()
+        self.message = QTextEdit()
+        self.message.setMaximumHeight(100)
+
+        form.addRow("Recipient Email:", self.recipient)
+        form.addRow("Message:", self.message)
+
+        layout.addLayout(form)
+
+        #create send button
+        actionButtons(layout, [
+            ("Send Message", self.sendMessage)
+        ])
+
+        return tab
+
+    #refresh messages
+    def refreshMessages(self):
+        messages = self.messageService.getMessages(self.userId())
+
+        fillTable(self.messageTable, [
+            (
+                message["id"],
+                message["sender_email"],
+                message["receiver_email"],
+                message["message"],
+                message["timestamp"]
+            )
+            for message in messages
+        ])
+
+    #read message
+    def readMessage(self):
+        rows = self.messageTable.selectionModel().selectedRows()
+
+        if not rows:
+            QMessageBox.warning(self, "Error", "Select a message first.")
+            return
+
+        row = rows[0].row()
+
+        message = self.messageTable.item(row, 3).text()
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Message")
+        dialog.setTextFormat(0)
+        dialog.setText(message)
+        dialog.exec_()
+
+    #send message
+    def sendMessage(self):
+        try:
+            self.messageService.sendMessage(
+                self.userId(),
+                self.recipient.text(),
+                self.message.toPlainText()
+            )
+
+            self.message.clear()
+
+            self.refreshMessages()
+
+            QMessageBox.information(
+                self, "Messages", "Message sent."
+            )
+
+        except ValueError as error:
+            QMessageBox.warning(self, "Error", str(error))
+
     #create notifications tab
     def notificationsTab(self):
         tab = QWidget()
@@ -616,10 +961,14 @@ class RentalDashboard(DashboardScreen):
             "ID", "Date", "Notification", "Read"
         ])
 
+        self.notificationTable.setSelectionMode(QTableWidget.SingleSelection)
+
         layout.addWidget(self.notificationTable)
 
+        #create notification buttons
         actionButtons(layout, [
-            ("Mark as Read", None)
+            ("Mark as Read", self.markAsRead),
+            ("Mark All as Read", self.markAllAsRead)
         ])
 
         return tab
@@ -639,3 +988,22 @@ class RentalDashboard(DashboardScreen):
             )
             for notification in notifications
         ])
+
+    #mark notification as read
+    def markAsRead(self):
+        try:
+            notification_id = selectedId(self.notificationTable)
+
+            self.notificationService.markAsRead(
+                self.userId(), notification_id
+            )
+
+            self.refreshNotifications()
+
+        except ValueError as error:
+            QMessageBox.warning(self, "Error", str(error))
+
+    #mark all notifications as read
+    def markAllAsRead(self):
+        self.notificationService.markAllAsRead(self.userId())
+        self.refreshNotifications()

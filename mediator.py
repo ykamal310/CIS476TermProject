@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 
-from gui import LoginScreen, RegistrationScreen, RecoveryScreen, DashboardScreen
+from gui import LoginScreen, RegistrationScreen, RecoveryScreen
+from dashboard import RentalDashboard
 
 
 #mediator interface
@@ -20,7 +21,7 @@ class UIMediator(Mediator):
         self.loginScreen = LoginScreen(auth, self)
         self.registrationScreen = RegistrationScreen(auth, self)
         self.recoveryScreen = RecoveryScreen(auth, self)
-        self.dashboardScreen = DashboardScreen(self)
+        self.dashboardScreen = RentalDashboard(self)
 
         self.currentScreen = None
 
@@ -72,6 +73,9 @@ class UIMediator(Mediator):
             if event == "logout":
                 #clear session
                 self.session.setUser(None, None)
+
+                #clear dashboard
+                self.dashboardScreen.clearUser()
 
                 #clear login fields
                 self.loginScreen.email.clear()

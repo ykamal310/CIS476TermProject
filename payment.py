@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 
 #payment interface
@@ -42,6 +43,10 @@ class RealPaymentService(PaymentService):
             #check payment status
             if booking["paid"]:
                 raise ValueError("This booking has already been paid.")
+
+            #check booking date
+            if booking["end_time"] <= datetime.now().strftime("%Y-%m-%d %H:%M"):
+                raise ValueError("This booking has ended.")
 
             cost = booking["cost"]
 

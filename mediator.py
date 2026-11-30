@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 
 from gui import LoginScreen, RegistrationScreen, RecoveryScreen
-from dashboard import RentalDashboard
+from final_dashboard import FinalDashboard
 
 
 #mediator interface
@@ -21,7 +21,7 @@ class UIMediator(Mediator):
         self.loginScreen = LoginScreen(auth, self)
         self.registrationScreen = RegistrationScreen(auth, self)
         self.recoveryScreen = RecoveryScreen(auth, self)
-        self.dashboardScreen = RentalDashboard(self)
+        self.dashboardScreen = FinalDashboard(self)
 
         self.currentScreen = None
 
@@ -43,9 +43,11 @@ class UIMediator(Mediator):
     def notify(self, sender, event):
         if sender == self.loginScreen:
             if event == "register":
+                self.loginScreen.password.clear()
                 self.showScreen(self.registrationScreen)
 
             elif event == "recovery":
+                self.loginScreen.password.clear()
                 self.showScreen(self.recoveryScreen)
 
             elif event == "login":
@@ -63,10 +65,22 @@ class UIMediator(Mediator):
 
         elif sender == self.registrationScreen:
             if event == "back" or event == "registered":
+
+                #clear registration fields
+                screen = self.registrationScreen
+
+                for field in [screen.email, screen.password, screen.confirm] + screen.questions + screen.answers:
+                    field.clear()
+
                 self.showScreen(self.loginScreen)
 
         elif sender == self.recoveryScreen:
             if event == "back" or event == "reset":
+
+                #clear recovery fields
+                self.recoveryScreen.email.clear()
+                self.recoveryScreen.clearQuestions()
+
                 self.showScreen(self.loginScreen)
 
         elif sender == self.dashboardScreen:

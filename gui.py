@@ -24,7 +24,7 @@ class LoginScreen(QWidget):
 
     #setup login gui
     def setupGUI(self):
-        self.setWindowTitle("DriveShare - Login")
+        self.setWindowTitle("DriveShare Login")
         self.resize(400, 200)
 
         layout = QVBoxLayout(self)
@@ -89,7 +89,7 @@ class RegistrationScreen(QWidget):
 
     #setup registration gui
     def setupGUI(self):
-        self.setWindowTitle("DriveShare - Registration")
+        self.setWindowTitle("DriveShare Registration")
         self.resize(520, 390)
 
         layout = QVBoxLayout(self)
@@ -190,7 +190,7 @@ class RecoveryScreen(QWidget):
 
     #setup recovery gui
     def setupGUI(self):
-        self.setWindowTitle("DriveShare - Password Recovery")
+        self.setWindowTitle("DriveShare Password Recovery")
         self.resize(520, 340)
 
         layout = QVBoxLayout(self)
@@ -338,9 +338,9 @@ class DashboardScreen(QWidget):
 
     #setup dashboard gui
     def setupGUI(self):
-        self.setWindowTitle("DriveShare - Dashboard")
+        self.setWindowTitle("DriveShare Dashboard")
         self.resize(1000, 650)
-
+    
         layout = QVBoxLayout(self)
 
         #create header
@@ -363,10 +363,6 @@ class DashboardScreen(QWidget):
         header.addWidget(logout)
 
         layout.addLayout(header)
-
-        layout.addWidget(
-            QLabel("Dashboard preview - features will be connected in later phases.")
-        )
 
         #create dashboard tabs
         tabs = QTabWidget()
